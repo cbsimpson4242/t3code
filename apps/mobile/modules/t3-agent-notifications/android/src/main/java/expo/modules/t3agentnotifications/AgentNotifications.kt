@@ -132,33 +132,57 @@ object AgentNotifications {
     }
   }
 
+  /**
+   * Posts an alert the app detected itself (no relay push in this build). It shares the relay
+   * alerts' channel, tap target, history and on-screen suppression, so the same thread result
+   * is never shown twice. Returns whether a notification was posted.
+   */
+  @Synchronized
+  fun postLocalAlert(context: Context, scheme: String, data: Map<String, String>): Boolean {
+    if (!NotificationManagerCompat.from(context).areNotificationsEnabled()) return false
+    channels(context)
+    val prefs = context.getSharedPreferences(STORE, Context.MODE_PRIVATE)
+    return showAlert(context, prefs, scheme, data)
+  }
+
   private fun showAlert(
     context: Context,
     prefs: SharedPreferences,
     scheme: String,
     data: Map<String, String>
-  ) {
+  ): Boolean {
     // Queue retries carry the same alert id. Keep a bounded history even when
     // notification A is retried after notification B has already arrived.
     val alertId = data["alert_id"]
     val seen = prefs.getString("seenAlertsOrdered", null)?.split('\n')
       ?: prefs.getStringSet("seenAlerts", emptySet()).orEmpty().toList()
+    var posted = false
     if (alertId != null && alertId !in seen) {
       // Consume suppressed alerts so retries cannot resurface them later.
       val resumed = ProcessLifecycleOwner.get().lifecycle.currentState.isAtLeast(
         Lifecycle.State.RESUMED
       )
       val visibleThread = threadOnScreen
-      val onScreen = resumed && visibleThread != null && data["alert_path"] == visibleThread
+      val onScreen = resumed && visibleThread != null &&
+        data["alert_path"]?.let { sameThreadPath(it, visibleThread) } == true
       if (!onScreen) {
         postAlert(context, scheme, data, alertId)
+        posted = true
       }
       prefs.edit().remove("seenAlerts").putString(
         "seenAlertsOrdered",
         (seen.takeLast(63) + alertId).joinToString("\n")
       ).apply()
     }
+    return posted
   }
+
+  /**
+   * The on-screen path comes from navigation state and alert paths from encodeURIComponent, so
+   * an id with reserved characters (such as `mcp:…`) is encoded on one side only.
+   */
+  internal fun sameThreadPath(alertPath: String, screenPath: String): Boolean =
+    alertPath == screenPath || Uri.decode(alertPath) == Uri.decode(screenPath)
 
   private fun postAlert(
     context: Context,

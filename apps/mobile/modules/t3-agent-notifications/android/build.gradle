@@ -19,6 +19,8 @@ android {
 
 dependencies {
   implementation project(':expo-notifications')
+  // HeadlessJsTaskContext keeps React Native timers running beside the background service.
+  implementation 'com.facebook.react:react-android'
   implementation 'com.google.firebase:firebase-messaging:25.0.1'
   implementation 'androidx.core:core:1.17.0'
   implementation 'androidx.lifecycle:lifecycle-process:2.9.3'

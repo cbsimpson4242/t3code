@@ -8,6 +8,14 @@ interface AndroidAgentNotifications {
   setThreadOnScreen?(path: string | null): void;
   openLiveUpdateSettings?(): boolean;
   showShowcaseActivity?(scheme: string, data: Record<string, string>): void;
+  postLocalAlert?(scheme: string, data: Record<string, string>): boolean;
+  setThreadWatchState?(wanted: boolean, running: number, connected: number): void;
+  getThreadWatchStatus?(): {
+    readonly serviceRunning: boolean;
+    readonly wanted: boolean;
+    readonly ignoringBatteryOptimizations: boolean;
+  };
+  requestBatteryExemptionOnce?(): boolean;
 }
 
 const native =
@@ -54,4 +62,37 @@ export async function openAndroidLiveUpdateSettings(): Promise<void> {
   if (!native?.openLiveUpdateSettings?.()) {
     await Linking.openSettings();
   }
+}
+
+/** Native key of the headless JS task that keeps timers running beside the background service. */
+export const ANDROID_THREAD_WATCH_TASK_KEY = "T3ThreadWatchKeepAlive";
+
+export function supportsAndroidThreadWatch(): boolean {
+  return (
+    typeof native?.postLocalAlert === "function" &&
+    typeof native?.setThreadWatchState === "function"
+  );
+}
+
+/** Posts a thread alert on the relay alerts' channel; it opens `alert_path` when tapped. */
+export function postAndroidLocalThreadAlert(data: {
+  readonly alert_id: string;
+  readonly alert_title: string;
+  readonly alert_body: string;
+  readonly alert_path: string;
+  readonly alert_group: string;
+}): boolean {
+  return native?.postLocalAlert?.(appScheme(), data) ?? false;
+}
+
+export function setAndroidThreadWatchState(wanted: boolean, running: number, connected: number) {
+  native?.setThreadWatchState?.(wanted, running, connected);
+}
+
+export function requestAndroidBatteryExemptionOnce(): boolean {
+  return native?.requestBatteryExemptionOnce?.() ?? false;
+}
+
+export function getAndroidThreadWatchStatus() {
+  return native?.getThreadWatchStatus?.() ?? null;
 }
