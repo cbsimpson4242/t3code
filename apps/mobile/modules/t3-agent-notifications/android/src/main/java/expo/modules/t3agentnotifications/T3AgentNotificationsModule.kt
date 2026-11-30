@@ -4,12 +4,44 @@ import android.content.ActivityNotFoundException
 import android.content.Intent
 import android.os.Build
 import android.provider.Settings
+import com.facebook.react.bridge.ReactContext
 import expo.modules.kotlin.modules.Module
 import expo.modules.kotlin.modules.ModuleDefinition
 
 class T3AgentNotificationsModule : Module() {
   override fun definition() = ModuleDefinition {
     Name("T3AgentNotifications")
+
+    OnCreate {
+      appContext.reactContext?.let {
+        ThreadWatch.attach(it, it as? ReactContext)
+      }
+    }
+
+    Function("postLocalAlert") { scheme: String, data: Map<String, String> ->
+      appContext.reactContext?.let { AgentNotifications.postLocalAlert(it, scheme, data) } ?: false
+    }
+
+    Function("setThreadWatchState") { wanted: Boolean, running: Int, connected: Int ->
+      appContext.reactContext?.let {
+        ThreadWatch.attach(it, it as? ReactContext)
+        ThreadWatch.update(it, wanted, running, connected)
+      }
+    }
+
+    Function("getThreadWatchStatus") {
+      val context = appContext.reactContext
+      mapOf(
+        "serviceRunning" to ThreadWatch.serviceRunning,
+        "wanted" to ThreadWatch.wanted,
+        "ignoringBatteryOptimizations" to
+          (context?.let { ThreadWatch.isIgnoringBatteryOptimizations(it) } ?: false),
+      )
+    }
+
+    Function("requestBatteryExemptionOnce") {
+      appContext.reactContext?.let { ThreadWatch.requestBatteryExemptionOnce(it) } ?: false
+    }
 
     Function("configure") {
         deviceId: String,
