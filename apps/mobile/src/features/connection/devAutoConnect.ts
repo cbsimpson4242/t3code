@@ -2,18 +2,23 @@ import type { NavigationState, PartialState } from "@react-navigation/native";
 import { CommonActions, StackActions } from "@react-navigation/native";
 import { Atom } from "effect/reactivity";
 
+import * as Dialog from "../../components/ui/Dialog";
 import { findLinkedRoute, updateLinkedRoute } from "../../lib/appLinking";
 import { rootNavigationRef, whenRootNavigationReady } from "../../lib/rootNavigation";
 import { appAtomRegistry } from "../../state/atom-registry";
 import { leaveSettingsPage } from "../settings/settings-navigation";
 import { workspaceHasColumns } from "../workspace/workspace-selection-store";
 import { pairEnvironment } from "../../state/use-remote-environment-registry";
+import { trustedPairingLinkHost } from "./trustedPairingLink";
 
 export type DevAutoConnectAttempt =
   | { readonly pairingUrl: string; readonly status: "connecting" }
   | { readonly pairingUrl: string; readonly status: "failed"; readonly error: string | null };
 
-/** The pairing the dev deep link started, so the form it opens can show its progress. */
+/**
+ * The pairing a deep link started (dev auto-connect, or a confirmed trusted link in production), so
+ * the form it opens can show its progress.
+ */
 export const devAutoConnectAttemptAtom = Atom.make<DevAutoConnectAttempt | null>(null).pipe(
   Atom.keepAlive,
   Atom.withLabel("mobile:dev-auto-connect-attempt"),
@@ -84,22 +89,24 @@ export function withoutPairingTarget(
   });
 }
 
+function linkedPairingUrl(params: object | undefined): string {
+  const { pairingUrl } = (params ?? {}) as { readonly pairingUrl?: unknown };
+  return typeof pairingUrl === "string" ? pairingUrl.trim() : "";
+}
+
 /**
  * `connections/new?pairingUrl=…&autoConnect=1` (or `settings/environment-new?…`) pairs from the
  * link itself, so a remount of the form never pairs twice. Production builds ignore the flag so
- * a link can never pair with an attacker-chosen host.
+ * a link can never pair with an attacker-chosen host; see `confirmTrustedPairingLink`.
  */
 export function startDevAutoConnect(
   state: PartialState<NavigationState> | undefined,
 ): PartialState<NavigationState> | undefined {
-  if (!__DEV__) return state;
+  if (!__DEV__) return confirmTrustedPairingLink(state);
   const route = findLinkedRoute(state, PAIRING_FORM_ROUTES);
   if (route === undefined) return state;
-  const params = (route.params ?? {}) as {
-    readonly autoConnect?: unknown;
-    readonly pairingUrl?: unknown;
-  };
-  const pairingUrl = typeof params.pairingUrl === "string" ? params.pairingUrl.trim() : "";
+  const params = (route.params ?? {}) as { readonly autoConnect?: unknown };
+  const pairingUrl = linkedPairingUrl(route.params);
   if (isAutoConnectFlag(params.autoConnect) && pairingUrl.length > 0) {
     void connect(pairingUrl);
   } else {
@@ -107,6 +114,33 @@ export function startDevAutoConnect(
     // clean instead of showing an earlier auto-connect's failure for the same URL.
     appAtomRegistry.set(devAutoConnectAttemptAtom, null);
   }
+  return state;
+}
+
+/**
+ * In a production build, a pairing link pairs only with a host the build trusts
+ * (`T3CODE_TRUSTED_PAIRING_HOSTS`), and only after the user confirms the host the dialog names.
+ * Re-pairing a saved environment from its own address replaces its credential in place. A link to
+ * any other host still opens an empty form. The link's `autoConnect` flag plays no part.
+ */
+function confirmTrustedPairingLink(
+  state: PartialState<NavigationState> | undefined,
+): PartialState<NavigationState> | undefined {
+  const route = findLinkedRoute(state, PAIRING_FORM_ROUTES);
+  if (route === undefined) return state;
+  // Each link starts its form clean, as in dev, rather than showing an earlier link's failure.
+  appAtomRegistry.set(devAutoConnectAttemptAtom, null);
+  const pairingUrl = linkedPairingUrl(route.params);
+  const host = trustedPairingLinkHost(pairingUrl);
+  if (host === null) return state;
+  Dialog.confirm({
+    title: "Pair with this machine?",
+    message: `This link connects T3 Code to ${host}. Pair only if you opened the link yourself.`,
+    confirmText: "Pair",
+    onConfirm: () => {
+      void connect(pairingUrl);
+    },
+  });
   return state;
 }
 

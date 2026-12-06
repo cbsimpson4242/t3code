@@ -6,7 +6,10 @@ import assetLinks from "../web/public/.well-known/assetlinks.json";
 
 // Keep config parsing independent of local env files and build credentials.
 vi.mock("../../scripts/lib/public-config.ts", () => ({
-  loadRepoEnv: () => ({ APP_VARIANT: process.env.APP_VARIANT }),
+  loadRepoEnv: () => ({
+    APP_VARIANT: process.env.APP_VARIANT,
+    T3CODE_TRUSTED_PAIRING_HOSTS: process.env.T3CODE_TRUSTED_PAIRING_HOSTS,
+  }),
 }));
 
 afterEach(() => {
@@ -44,4 +47,15 @@ it.each([
     { scheme: "https", host, pathPrefix: "/threads/" },
   ]);
   expect(assetLinks.map((link) => link.target.package_name)).toContain(identifier);
+});
+
+it("passes the trusted pairing hosts through, and none when unset", async () => {
+  vi.stubEnv("T3CODE_TRUSTED_PAIRING_HOSTS", " *.tailnet.example ,desk.example.test ");
+  expect((await loadConfig("production")).extra?.trustedPairingHosts).toEqual([
+    "*.tailnet.example",
+    "desk.example.test",
+  ]);
+  vi.unstubAllEnvs();
+  vi.stubEnv("T3CODE_TRUSTED_PAIRING_HOSTS", undefined);
+  expect((await loadConfig("production")).extra?.trustedPairingHosts).toEqual([]);
 });

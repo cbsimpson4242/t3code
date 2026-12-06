@@ -30,6 +30,7 @@ import { hasCloudPublicConfig } from "../cloud/publicConfig";
 import { CloudEnvironmentRows } from "./CloudEnvironmentRows";
 import { autoConnectReport, devAutoConnectAttemptAtom } from "./devAutoConnect";
 import { splitEnvironmentSections } from "./environmentSections";
+import { trustedPairingLinkHost } from "./trustedPairingLink";
 import { leaveSettingsPage } from "../settings/settings-navigation";
 import { workspaceHasColumns } from "../workspace/workspace-selection-store";
 
@@ -45,7 +46,10 @@ export function ConnectionsNewRouteScreen({
 }: StaticScreenProps<ConnectionsNewRouteParams | undefined>) {
   const params = route.params ?? {};
   // Dev-only prefill prevents production links from supplying an attacker-chosen host and token.
-  const routePairingUrl = __DEV__ ? (params.pairingUrl?.trim() ?? "") : "";
+  // A production build prefills only a link to a host it trusts (T3CODE_TRUSTED_PAIRING_HOSTS).
+  const linkPairingUrl = params.pairingUrl?.trim() ?? "";
+  const routePairingUrl =
+    __DEV__ || trustedPairingLinkHost(linkPairingUrl) !== null ? linkPairingUrl : "";
   // A new prefill link replaces whatever the form held.
   return (
     <PairingForm

@@ -456,6 +456,11 @@ const config: ExpoConfig = {
   ],
   extra: {
     appVariant: APP_VARIANT,
+    // Hosts a release build lets a pairing link pair with after the user confirms; see
+    // src/features/connection/trustedPairingLink.ts. Unset keeps production pairing links inert.
+    trustedPairingHosts: (repoEnv.T3CODE_TRUSTED_PAIRING_HOSTS ?? "")
+      .split(/[\s,]+/)
+      .filter((host) => host.length > 0),
     iosPersonalTeamBuild: isIosPersonalTeamBuild,
     relay: {
       url: repoEnv.T3CODE_RELAY_URL ?? null,

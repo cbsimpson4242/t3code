@@ -18,6 +18,7 @@ const { StackRouter } = requireFromCore("@react-navigation/routers") as {
 
 const harness = vi.hoisted(() => ({
   pair: vi.fn(),
+  confirm: vi.fn(),
   goBack: vi.fn(),
   dispatch: vi.fn(),
   columns: false,
@@ -43,6 +44,11 @@ vi.mock("@react-navigation/native", () => ({
 }));
 vi.mock("../../state/use-remote-environment-registry", () => ({
   pairEnvironment: harness.pair,
+}));
+vi.mock("../../components/ui/Dialog", () => ({ confirm: harness.confirm }));
+// The hosts a release build trusts for pairing links (T3CODE_TRUSTED_PAIRING_HOSTS).
+vi.mock("expo-constants", () => ({
+  default: { expoConfig: { extra: { trustedPairingHosts: ["*.tailnet.example"] } } },
 }));
 vi.mock("../workspace/workspace-selection-store", () => ({
   workspaceHasColumns: () => harness.columns,
@@ -253,4 +259,81 @@ it("a pairing link fills the pairing form already on screen instead of stacking 
     key: open.routes[2]!.key,
     params: { pairingUrl: PAIRING_URL },
   });
+});
+
+const TRUSTED_PAIRING_URL = "https://desk.tailnet.example:9468/pair#token=abc";
+
+function connectionsLink(params: object): PartialState<NavigationState> {
+  return { routes: [{ name: "ConnectionsNew", params }] };
+}
+
+it("in production, pairs a trusted link only after the user confirms the host it names", async () => {
+  vi.stubGlobal("__DEV__", false);
+  harness.pair.mockClear();
+  harness.confirm.mockClear();
+  harness.goBack.mockClear();
+
+  const state = connectionsLink({ pairingUrl: ` ${TRUSTED_PAIRING_URL} ` });
+  expect(startDevAutoConnect(state)).toBe(state);
+  expect(harness.pair).not.toHaveBeenCalled();
+  expect(harness.confirm).toHaveBeenCalledOnce();
+  const request = harness.confirm.mock.calls[0]![0] as {
+    readonly title: string;
+    readonly message: string;
+    readonly confirmText: string;
+    readonly onConfirm: () => void;
+  };
+  expect(request.title).toBe("Pair with this machine?");
+  expect(request.confirmText).toBe("Pair");
+  expect(request.message).toContain("desk.tailnet.example:9468");
+
+  const failed = Promise.withResolvers<{ ok: boolean; error: string | null }>();
+  harness.pair.mockReturnValueOnce(failed.promise);
+  request.onConfirm();
+  expect(harness.pair).toHaveBeenCalledExactlyOnceWith(TRUSTED_PAIRING_URL);
+  expect(appAtomRegistry.get(devAutoConnectAttemptAtom)).toEqual({
+    pairingUrl: TRUSTED_PAIRING_URL,
+    status: "connecting",
+  });
+  // An expired code shows on the form the link opened.
+  failed.resolve({ ok: false, error: "Pairing code expired." });
+  await failed.promise;
+  await Promise.resolve();
+  expect(appAtomRegistry.get(devAutoConnectAttemptAtom)).toMatchObject({
+    pairingUrl: TRUSTED_PAIRING_URL,
+    status: "failed",
+    error: "Pairing code expired.",
+  });
+  expect(harness.goBack).not.toHaveBeenCalled();
+
+  // A fresh link starts clean, and a confirmed pairing closes the form.
+  harness.confirm.mockClear();
+  startDevAutoConnect(connectionsLink({ pairingUrl: TRUSTED_PAIRING_URL }));
+  expect(appAtomRegistry.get(devAutoConnectAttemptAtom)).toBeNull();
+  const succeeded = Promise.withResolvers<{ ok: boolean; error: string | null }>();
+  harness.pair.mockReturnValueOnce(succeeded.promise);
+  (harness.confirm.mock.calls[0]![0] as { readonly onConfirm: () => void }).onConfirm();
+  succeeded.resolve({ ok: true, error: null });
+  await succeeded.promise;
+  await Promise.resolve();
+  expect(appAtomRegistry.get(devAutoConnectAttemptAtom)).toBeNull();
+  expect(harness.goBack).toHaveBeenCalledOnce();
+});
+
+it("in production, neither asks nor pairs for an untrusted or plain-HTTP host, even with the flag", () => {
+  vi.stubGlobal("__DEV__", false);
+  harness.pair.mockClear();
+  harness.confirm.mockClear();
+  for (const pairingUrl of [
+    "https://attacker.example.net/pair#token=abc",
+    "https://tailnet.example.attacker.net/pair#token=abc",
+    "http://desk.tailnet.example:9468/pair#token=abc",
+    PAIRING_URL,
+  ]) {
+    startDevAutoConnect(connectionsLink({ pairingUrl, autoConnect: "1" }));
+    startDevAutoConnect(settingsLink({ pairingUrl, autoConnect: "1" }));
+  }
+  startDevAutoConnect(connectionsLink({}));
+  expect(harness.confirm).not.toHaveBeenCalled();
+  expect(harness.pair).not.toHaveBeenCalled();
 });
