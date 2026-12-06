@@ -47,7 +47,9 @@ vi.mock("../../components/ui/Dialog", () => ({ alert: vi.fn() }));
 vi.mock("../../components/ui/ScreenScrollView", () => ({ ScreenScrollView: Children }));
 vi.mock("../../components/ui/AppText", () => ({
   AppText: ({ children }: { children?: ReactNode }) => <span>{children}</span>,
-  AppTextInput: () => null,
+  AppTextInput: (props: { readonly accessibilityLabel?: string; readonly value?: string }) => (
+    <input aria-label={props.accessibilityLabel} value={props.value ?? ""} readOnly />
+  ),
 }));
 vi.mock("../../components/ui/FrostedCutout", () => ({ FrostedCutout: () => null }));
 vi.mock("../../components/ui/AppSymbol", () => ({ SymbolView: () => null }));
@@ -62,6 +64,10 @@ vi.mock("../settings/settings-navigation", () => ({
 }));
 vi.mock("../workspace/workspace-selection-store", () => ({ workspaceHasColumns: () => false }));
 vi.mock("../cloud/publicConfig", () => ({ hasCloudPublicConfig: () => false }));
+// The hosts a release build trusts for pairing links (T3CODE_TRUSTED_PAIRING_HOSTS).
+vi.mock("expo-constants", () => ({
+  default: { expoConfig: { extra: { trustedPairingHosts: ["*.tailnet.example"] } } },
+}));
 vi.mock("./CloudEnvironmentRows", () => ({ CloudEnvironmentRows: () => null }));
 vi.mock("./environmentSections", () => ({
   splitEnvironmentSections: () => ({ connectedCloudEnvironments: [] }),
@@ -101,4 +107,23 @@ it("does not show another feature's error as a pairing failure", () => {
   act(() => root.unmount());
   // Leaving the form must not wipe an error that belongs to another screen.
   expect(harness.pendingConnectionError).toBe("Could not send the message.");
+});
+
+it.each([
+  ["https://desk.tailnet.example:9468/pair#token=abc", "https://desk.tailnet.example:9468", "abc"],
+  ["https://attacker.example.net/pair#token=abc", "", ""],
+  ["http://desk.tailnet.example:9468/pair#token=abc", "", ""],
+])("in production, the link %s prefills the address %j", (pairingUrl, address, code) => {
+  (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+  vi.stubGlobal("__DEV__", false);
+  const container = document.createElement("div");
+  const root = createRoot(container);
+  act(() => root.render(<ConnectionsNewRouteScreen route={{ params: { pairingUrl } }} />));
+
+  const field = (label: string) =>
+    container.querySelector<HTMLInputElement>(`input[aria-label="${label}"]`)?.value;
+  expect(field("Address")).toBe(address);
+  expect(field("Code")).toBe(code);
+
+  act(() => root.unmount());
 });

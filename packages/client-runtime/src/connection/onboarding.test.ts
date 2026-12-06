@@ -162,6 +162,7 @@ function layerPairingHttp(
 function layerPairingOnboarding(
   options?: Parameters<typeof layerPairingHttp>[1],
   calls: Array<{ readonly url: string; readonly init: RequestInit }> = [],
+  stored: Array<unknown> = [],
 ) {
   const dependencies = Layer.mergeAll(
     layerClientPresentation,
@@ -171,7 +172,10 @@ function layerPairingOnboarding(
       listDisabled: Effect.succeed([]),
     }),
     Layer.mock(Persistence.ConnectionRegistrationStore)({
-      register: () => Effect.void,
+      register: (registration) =>
+        Effect.sync(() => {
+          stored.push(registration);
+        }),
       setEnabled: () => Effect.void,
     }),
     Layer.mock(Persistence.EnvironmentCacheStore)({}),
@@ -303,6 +307,40 @@ describe("connection onboarding", () => {
         }),
       );
     }).pipe(Effect.provide(layerPairingOnboarding())),
+  );
+
+  it.effect(
+    "re-pairing a saved environment from its address replaces its credential in place",
+    () => {
+      const stored: Array<unknown> = [];
+      return Effect.gen(function* () {
+        const registry = yield* EnvironmentRegistry.EnvironmentRegistry;
+        const onboarding = yield* Onboarding.ConnectionOnboarding;
+        // Saved earlier; the server has since expired and rejects this session.
+        yield* registry.register(
+          new BearerConnectionRegistration({
+            target: new BearerConnectionTarget({
+              environmentId: PAIRED_ENVIRONMENT_ID,
+              connectionId: PAIRED_PROFILE.connectionId,
+              label: PAIRED_PROFILE.label,
+            }),
+            profile: PAIRED_PROFILE,
+            credential: new BearerConnectionCredential({ token: "expired-token" }),
+          }),
+        );
+
+        // The pairing URL a re-pair link carries for that same address.
+        const environmentId = yield* onboarding.registerPairing({
+          pairingUrl: "https://remote.example.test/pair#token=pairing-token",
+        });
+
+        expect(environmentId).toBe(PAIRED_ENVIRONMENT_ID);
+        const entries = yield* SubscriptionRef.get(registry.entries);
+        expect(entries.size).toBe(1);
+        expect(connectionRoutes(entries.get(environmentId)!)).toHaveLength(1);
+        expect(stored.at(-1)).toMatchObject({ credential: { token: "bearer-token" } });
+      }).pipe(Effect.provide(layerPairingOnboarding(undefined, [], stored)));
+    },
   );
 
   it.effect("refuses a pairing link that claims a saved environment from a new address", () => {
